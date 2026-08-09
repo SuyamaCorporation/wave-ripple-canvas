@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>水面波紋キャンバス</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    canvas { cursor: crosshair; display: block; }
+  </style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen flex flex-col items-center py-4">
+  <h1 class="text-2xl font-bold mb-1">水面波紋キャンバス</h1>
+  <p class="text-gray-400 text-sm mb-4">クリックで波紋を生成・干渉させてリラックス</p>
+
+  <div class="flex flex-wrap gap-4 items-center justify-center mb-4 px-4">
+    <div class="flex items-center gap-2">
+      <label class="text-sm text-gray-300" for="colorHue">波色 (色相):</label>
+      <input type="range" id="colorHue" min="0" max="360" value="200" class="w-24" aria-label="波の色相">
+      <span id="colorHueVal" class="text-xs text-gray-400 w-8">200</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <label class="text-sm text-gray-300" for="waveSpeed">速度:</label>
+      <input type="range" id="waveSpeed" min="1" max="10" value="4" class="w-24" aria-label="波の速度">
+      <span id="waveSpeedVal" class="text-xs text-gray-400 w-4">4</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <label class="text-sm text-gray-300" for="waveAmp">振幅:</label>
+      <input type="range" id="waveAmp" min="1" max="10" value="5" class="w-24" aria-label="波の振幅">
+      <span id="waveAmpVal" class="text-xs text-gray-400 w-4">5</span>
+    </div>
+    <button onclick="clearRipples()" aria-label="波紋をすべてクリア" class="px-4 py-1 bg-gray-700 hover:bg-gray-600 rounded text-sm transition">クリア</button>
+    <button onclick="autoRipple()" id="btnAuto" aria-label="自動波紋の開始/停止" class="px-4 py-1 bg-blue-700 hover:bg-blue-600 rounded text-sm transition">自動ON</button>
+  </div>
+
+  <canvas id="c" class="border border-gray-800 rounded shadow-lg"></canvas>
+  <p class="text-xs text-gray-500 mt-2">波紋数: <span id="rippleCount">0</span> / クリックで波紋追加</p>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W = Math.min(window.innerWidth - 24, 640);
+let H = Math.round(W * 0.65);
+canvas.width = W;
+canvas.height = H;
+
+let ripples = [];
+let hue = 200;
+let waveSpeed = 4;
+let waveAmp = 5;
+let autoMode = false;
+let autoTimer = null;
+let animId;
+
+class Ripple {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.t = 0;
+    this.maxT = 180 + Math.random() * 60;
+    this.hue = hue + (Math.random() - 0.5) * 40;
+  }
+  isDead() { return this.t >= this.maxT; }
+  advance() { this.t += waveSpeed * 0.4; }
+}
+
+function addRipple(x, y) {
+  ripples.push(new Ripple(x, y));
+  if (ripples.length > 20) ripples.shift();
+}
+
+function clearRipples() {
+  ripples = [];
+}
+
+function autoRipple() {
+  autoMode = !autoMode;
+  const btn = document.getElementById('btnAuto');
+  if (autoMode) {
+    btn.textContent = '自動OFF';
+    btn.className = btn.className.replace('bg-blue-700 hover:bg-blue-600','bg-yellow-600 hover:bg-yellow-500');
+    scheduleAuto();
+  } else {
+    btn.textContent = '自動ON';
+    btn.className = btn.className.replace('bg-yellow-600 hover:bg-yellow-500','bg-blue-700 hover:bg-blue-600');
+    if (autoTimer) clearTimeout(autoTimer);
+  }
+}
+
+function scheduleAuto() {
+  if (!autoMode) return;
+  const delay = 400 + Math.random() * 1200;
+  autoTimer = setTimeout(() => {
+    addRipple(W * 0.1 + Math.random() * W * 0.8, H * 0.1 + Math.random() * H * 0.8);
+    scheduleAuto();
+  }, delay);
+}
+
+function renderFrame() {
+  // Dark water background
+  ctx.fillStyle = '#020c18';
+  ctx.fillRect(0, 0, W, H);
+
+  // Draw pixel-level wave interference
+  const imageData = ctx.createImageData(W, H);
+  const data = imageData.data;
+
+  for (let py = 0; py < H; py += 2) {
+    for (let px = 0; px < W; px += 2) {
+      let val = 0;
+      for (const rip of ripples) {
+        if (rip.isDead()) continue;
+        const dx = px - rip.x, dy = py - rip.y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        const radius = rip.t * waveSpeed * 0.8;
+        if (dist > radius + 40 || dist < 0.1) continue;
+        // sin wave envelope
+        const phase = dist - radius;
+        const freq = 0.18;
+        const wave = Math.sin(phase * freq) * Math.exp(-Math.abs(phase) * 0.04);
+        // fade with time
+        const timeFade = 1 - rip.t / rip.maxT;
+        val += wave * timeFade * waveAmp;
+      }
+
+      // Convert val to color
+      const intensity = Math.max(-1, Math.min(1, val));
+      const bright = Math.abs(intensity);
+      const sign = intensity > 0 ? 1 : -1;
+
+      // Base water color with wave modulation
+      const h = hue + sign * bright * 30;
+      const s = 70 + bright * 30;
+      const l = 8 + bright * 45;
+      const [r, g, b] = hslToRgb(h / 360, s / 100, l / 100);
+
+      // Fill 2x2 block for perf
+      for (let dy2 = 0; dy2 < 2 && py+dy2 < H; dy2++) {
+        for (let dx2 = 0; dx2 < 2 && px+dx2 < W; dx2++) {
+          const i = ((py+dy2) * W + (px+dx2)) * 4;
+          data[i] = r; data[i+1] = g; data[i+2] = b; data[i+3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+
+  // Draw ripple center sparkles
+  for (const rip of ripples) {
+    if (rip.t < 10) {
+      const alpha = 1 - rip.t / 10;
+      ctx.beginPath();
+      ctx.arc(rip.x, rip.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${rip.hue}, 100%, 80%, ${alpha})`;
+      ctx.fill();
+    }
+  }
+}
+
+function hslToRgb(h, s, l) {
+  let r, g, b;
+  if (s === 0) { r = g = b = l; }
+  else {
+    const hue2rgb = (p, q, t) => {
+      if (t < 0) t += 1; if (t > 1) t -= 1;
+      if (t < 1/6) return p + (q-p)*6*t;
+      if (t < 1/2) return q;
+      if (t < 2/3) return p + (q-p)*(2/3-t)*6;
+      return p;
+    };
+    const q = l < 0.5 ? l*(1+s) : l+s-l*s;
+    const p = 2*l-q;
+    r = hue2rgb(p, q, h + 1/3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1/3);
+  }
+  return [Math.round(r*255), Math.round(g*255), Math.round(b*255)];
+}
+
+function loop() {
+  // advance all ripples
+  for (const r of ripples) r.advance();
+  ripples = ripples.filter(r => !r.isDead());
+  document.getElementById('rippleCount').textContent = ripples.length;
+  renderFrame();
+  animId = requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  addRipple(e.clientX - rect.left, e.clientY - rect.top);
+});
+
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  for (const t of e.touches) {
+    addRipple(t.clientX - rect.left, t.clientY - rect.top);
+  }
+}, {passive: false});
+
+document.getElementById('colorHue').addEventListener('input', function() {
+  hue = +this.value;
+  document.getElementById('colorHueVal').textContent = hue;
+});
+
+document.getElementById('waveSpeed').addEventListener('input', function() {
+  waveSpeed = +this.value;
+  document.getElementById('waveSpeedVal').textContent = waveSpeed;
+});
+
+document.getElementById('waveAmp').addEventListener('input', function() {
+  waveAmp = +this.value;
+  document.getElementById('waveAmpVal').textContent = waveAmp;
+});
+
+// Seed a few initial ripples
+setTimeout(() => addRipple(W*0.3, H*0.4), 300);
+setTimeout(() => addRipple(W*0.7, H*0.6), 700);
+setTimeout(() => addRipple(W*0.5, H*0.3), 1100);
+
+loop();
+</script>
+</body>
+</html>
